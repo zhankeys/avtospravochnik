@@ -2,36 +2,150 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>АвтоСправочник — данные по ремонту автомобилей</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'self'">
+  <script src="assets/redirect.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>АвтоСправочник: кабинет автосервиса и справочник по ремонту</title>
+  <meta name="description" content="Заказ-наряды, клиенты, оплаты и отчёты автосервиса в одном кабинете. Справочник по ремонту на 256 автомобилей открыт бесплатно.">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <script src="assets/fonts.js" defer></script>
   <link rel="stylesheet" href="assets/style.css">
+  <link rel="stylesheet" href="assets/landing.css">
 </head>
-<body>
-  <header class="topbar">
-    <a class="brand" href="#/">
-      <span class="brand-mark">АС</span>
-      <span class="brand-text">АвтоСправочник</span>
-    </a>
-    <div class="search">
-      <input id="search" type="search" placeholder="Поиск: марка, модель, код двигателя, код ошибки…" autocomplete="off">
-      <div id="search-results" class="search-results" hidden></div>
-    </div>
-    <nav class="topnav">
-      <a href="#/" data-nav="home">Автомобили</a>
-      <a href="#/dtc" data-nav="dtc">Коды ошибок</a>
-      <a href="#/data" data-nav="data">Данные</a>
-      <button id="edit-toggle" class="btn btn-ghost" type="button" title="Включить редактирование">✎ Редактировать</button>
+<body class="lp">
+  <header class="lp-top">
+    <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"></span><span class="brand-text">АвтоСправочник</span></a>
+    <nav aria-label="Главное меню">
+      <a href="catalog.html">Справочник</a>
+      <a href="cabinet.html">Кабинет</a>
+      <a class="lp-wide" href="#connect">Подключить сервис</a>
     </nav>
   </header>
 
-  <div id="banner" class="banner" hidden></div>
-  <main id="app" class="app"></main>
+  <main>
+    <section class="lp-hero">
+      <div class="lp-in">
+        <div class="lp-pitch">
+          <h1>Ведите автосервис там же, где смотрите моменты затяжки</h1>
+          <p>Заказ-наряды, клиенты, оплаты и отчёты в одном кабинете. Справочник по ремонту рядом, и он бесплатный.</p>
+          <div class="lp-act">
+            <a class="btn btn-primary" href="#connect">Подключить автосервис</a>
+            <a class="btn" href="catalog.html">Открыть справочник</a>
+          </div>
+        </div>
+        <figure class="lp-demo">
+          <div id="demo-pic"></div>
+          <figcaption>
+            <span id="demo-read" aria-live="polite"></span>
+            <span class="lp-src">Chevrolet Cobalt, передняя стойка. Схема упрощённая. Нажмите на номер.</span>
+            <a href="catalog.html#/v/chevrolet-cobalt/units/front-strut">Вся работа по шагам</a>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
 
-  <footer class="footer">
-    АвтоСправочник · личная база данных по ремонту · данные хранятся в <code>data/data.js</code>
-  </footer>
+    <section class="lp-in lp-order">
+      <div>
+        <h2>Наряд помнит всё, что обычно держат в голове</h2>
+        <dl>
+          <dt>Работы и запчасти</dt><dd>Сумма считается сама. Готовый наряд можно распечатать для клиента.</dd>
+          <dt>Оплаты частями</dt><dd>Внесли аванс, и кабинет показывает остаток. Все должники собраны на первом экране.</dd>
+          <dt>История машины</dt><dd>Клиент вернулся через полгода, а вы видите, что и когда ему делали.</dd>
+          <dt>Деньги за месяц</dt><dd>Выручка, расходы, прибыль и заработок мастеров без таблиц в Excel.</dd>
+          <dt>Журнал правок</dt><dd>Видно, кто и когда поменял цену, статус или удалил запись.</dd>
+        </dl>
+      </div>
+      <div class="lp-sheet" role="img" aria-label="Пример заказ-наряда: работы и запчасти на 70 000 тенге, оплачено 40 000, долг 30 000">
+        <div class="lp-sheet-head"><b>Заказ-наряд № 128</b><span class="lp-status">В работе</span></div>
+        <p>Chevrolet Cobalt, мастер Андрей</p>
+        <table>
+          <tr><td>Замена передних стоек</td><td>18 000 ₸</td></tr>
+          <tr><td>Стойка передняя, 2 шт.</td><td>44 000 ₸</td></tr>
+          <tr><td>Опора стойки, 2 шт.</td><td>8 000 ₸</td></tr>
+        </table>
+        <div class="lp-sum"><span>Итого</span><b>70 000 ₸</b></div>
+        <div class="lp-sum"><span>Оплачено</span><b>40 000 ₸</b></div>
+        <div class="lp-sum lp-debt"><span>Долг</span><b>30 000 ₸</b></div>
+        <p class="lp-src">Пример, данные выдуманы</p>
+      </div>
+    </section>
 
-  <script src="data/data.js"></script>
-  <script src="assets/app.js"></script>
+    <section class="lp-band">
+      <div class="lp-in">
+        <h2>Каждый видит только своё</h2>
+        <table class="lp-roles">
+          <thead><tr><th scope="col">Роль</th><th scope="col">Что доступно</th><th scope="col">Чего не видно</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Руководитель</th><td data-t="Доступно">Весь кабинет: наряды, клиенты, деньги, сотрудники, журнал</td><td data-t="Не видно">Данные других автосервисов</td></tr>
+            <tr><th scope="row">Мастер</th><td data-t="Доступно">Свои наряды: статус, работы, запчасти</td><td data-t="Не видно">Чужие наряды, расходы и отчёты</td></tr>
+            <tr><th scope="row">Наблюдатель</th><td data-t="Доступно">Барахолка, если её открыли сотрудникам</td><td data-t="Не видно">Клиенты, наряды и деньги</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="lp-in lp-two">
+      <div>
+        <h2>Лишний подъёмник купит соседний сервис</h2>
+        <p>В кабинете есть барахолка для автосервисов: инструмент, оборудование, остатки запчастей. До 8 фото на товар, рядом адрес и телефон продавца.</p>
+        <p>Договариваетесь напрямую: оплаты через сайт нет.</p>
+      </div>
+      <div>
+        <h2>Справочник открыт всем</h2>
+        <p>256 автомобилей 19 марок: жидкости и объёмы, регламент ТО, моменты затяжки. Для 30 машин есть ремонт по шагам, всего 145 инструкций.</p>
+        <p>Спорные значения помечены «сверить», чтобы вы не затянули болт по чужой ошибке.</p>
+      </div>
+    </section>
+
+    <nav class="lp-in lp-makes" aria-label="Марки в справочнике">
+      <a href="catalog.html#/make/Kia">Kia</a> <a href="catalog.html#/make/Mitsubishi">Mitsubishi</a> <a href="catalog.html#/make/Changan">Changan</a>
+      <a href="catalog.html#/make/Toyota">Toyota</a> <a href="catalog.html#/make/Subaru">Subaru</a> <a href="catalog.html#/make/Chevrolet">Chevrolet</a>
+      <a href="catalog.html#/make/Chery">Chery</a> <a href="catalog.html#/make/Haval">Haval</a> <a href="catalog.html#/make/Lada">Lada</a>
+      <a href="catalog.html#/make/%D0%A3%D0%90%D0%97">УАЗ</a> <a href="catalog.html#/make/Hyundai">Hyundai</a> <a class="lp-all" href="catalog.html">Все 19 марок</a>
+    </nav>
+
+    <!-- ИИ-справочника ещё нет: когда заработает, убрать «Готовим» и «Так это будет выглядеть» -->
+    <section class="lp-band">
+      <div class="lp-in lp-ai">
+        <div>
+          <h2>Готовим <span class="lp-nb">ИИ-справочник:</span> спросите, как коллегу</h2>
+          <p>Мастер пишет вопрос обычными словами и получает короткий ответ по своей машине, с источником. Искать по таблицам не придётся.</p>
+        </div>
+        <div class="lp-chat">
+          <p class="lp-ask">Кобальт, какой момент у болтов стойки к кулаку?</p>
+          <div class="lp-reply"><b>110 Н·м</b><p>Два болта с гайками. Значение со справочного сайта, перед работой его нужно сверить.</p></div>
+          <p class="lp-src">Так это будет выглядеть</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="lp-connect" id="connect">
+      <div class="lp-in">
+        <div>
+          <h2>Подключить автосервис</h2>
+          <ol>
+            <li>Вы пишете нам название сервиса и город.</li>
+            <li>Мы создаём отдельный кабинет и выдаём вход руководителю.</li>
+            <li>Руководитель сам добавляет мастеров, и можно открывать первый наряд.</li>
+          </ol>
+        </div>
+        <!-- ЦЕНА И КОНТАКТ: вписать сюда, когда будут известны -->
+        <div class="lp-buy"><b>Подключение скоро откроем</b><span>Цена и контакт появятся здесь. Справочник уже работает, он бесплатный.</span><a class="btn btn-primary" href="catalog.html">Открыть справочник</a></div>
+      </div>
+    </section>
+
+    <section class="lp-in lp-faq">
+      <h2>Что спрашивают до подключения</h2>
+      <details><summary>Увидят ли моих клиентов другие автосервисы?</summary><p>Нет. У каждого сервиса свои клиенты, наряды и сотрудники. Технический доступ к серверу есть только у администратора площадки.</p></details>
+      <details><summary>Нужно ли что-то устанавливать?</summary><p>Нет. Кабинет открывается в браузере на телефоне и компьютере, нужен только интернет.</p></details>
+      <details><summary>Что будет, если двое правят один наряд?</summary><p>Второй увидит предупреждение. Чужая правка не затрётся.</p></details>
+      <details><summary>Можно ли верить моментам затяжки?</summary><p>Источник указан в примечании к значению. Часть взята из руководств, часть с открытых сайтов. Если источники расходятся, показаны оба варианта. Перед ответственной работой сверяйтесь с руководством по ремонту.</p></details>
+    </section>
+  </main>
+
+  <footer class="footer">АвтоСправочник. <a href="catalog.html">Справочник</a>, <a href="cabinet.html">кабинет</a></footer>
+
+  <script src="assets/schemes.js"></script>
+  <script src="assets/landing.js"></script>
 </body>
 </html>

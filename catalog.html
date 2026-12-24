@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self'; base-uri 'none'; form-action 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>АвтоСправочник — данные по ремонту автомобилей</title>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <script src="assets/fonts.js" defer></script>
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body class="shell">
+  <header class="side">
+    <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"></span><span class="brand-text">АвтоСправочник</span></a>
+    <nav class="topnav" aria-label="Справочник">
+      <p class="side-t">Справочник</p>
+      <a href="#/" data-nav="home" data-ic="car">Автомобили</a>
+      <a href="#/dtc" data-nav="dtc" data-ic="dtc">Коды ошибок</a>
+      <a href="#/ask" data-nav="ask" data-ic="ai" class="ai-only">ИИ-помощник</a>
+      <a href="cabinet.html" data-ic="cab" class="side-cab">Кабинет</a>
+    </nav>
+    <nav class="tabs" id="cab-tabs" aria-label="Мой автосервис"></nav>
+    <button id="edit-toggle" class="btn" type="button" title="Включить редактирование"><span class="lbl">Редактировать</span></button>
+  </header>
+  <div class="topbar">
+    <h1 class="ask">Какую машину чиним?</h1>
+    <div class="search">
+      <div class="search-box">
+        <input id="search" type="search" aria-label="Поиск по справочнику" placeholder="Марка, мотор или код ошибки" autocomplete="off">
+        <div id="search-results" class="search-results" hidden></div>
+      </div>
+      <p class="examples">Например: <button type="button" data-ex="киа рио">киа рио</button> <button type="button" data-ex="4B11">4B11</button> <button type="button" data-ex="P0300">P0300</button></p>
+    </div>
+  </div>
+
+  <div id="banner" class="banner" hidden></div>
+  <main id="app" class="app"><div class="card empty">Загружаю базу автомобилей…</div></main>
+
+  <footer class="footer">
+    АвтоСправочник · личная база данных по ремонту · данные хранятся в <code>data/data.js</code> · <a href="#/data">Данные</a>
+  </footer>
+
+  <script src="assets/menu.js"></script>
+  <script src="data/data.js"></script>
+  <script src="assets/schemes.js"></script>
+  <script src="assets/app.js"></script>
+</body>
+</html>

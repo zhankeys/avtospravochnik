@@ -159,10 +159,46 @@
   }
 
   /* ---------- Заполненность ---------- */
-  function tableHasData(rows) {
-    return (rows || []).some(function (r) {
-      return Object.keys(r).slice(1).some(function (k) { return filled(r[k]); });
+  function rowFilled(r) {
+    return Object.keys(r).slice(1).some(function (k) { return filled(r[k]); });
+  }
+  function tableHasData(rows) { return (rows || []).some(rowFilled); }
+  function sectionBadge(v, sec) {
+    if (!moduleHasData(v, sec)) return "";
+    var s = v.sections[sec.id], n = 0;
+    if (sec.kind === "group") sec.parts.forEach(function (p) { n += (s[p.key] || []).filter(rowFilled).length; });
+    else if (sec.kind === "table") n = (s || []).filter(rowFilled).length;
+    else if (sec.kind === "media") n = s.length;
+    else return "";
+    return '<span class="badge">' + n + "</span>";
+  }
+  function filledSections(v) {
+    return SECTIONS.filter(function (sec) { return moduleHasData(v, sec); }).length;
+  }
+  function plural(n, one, few, many) {
+    var m10 = n % 10, m100 = n % 100;
+    if (m10 === 1 && m100 !== 11) return one;
+    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+    return many;
+  }
+  function visibleVehicles() {
+    return data.vehicles.filter(function (v) { return editing || v.id !== "primer-shablon"; });
+  }
+  function linkify(html) {
+    return html.replace(/https?:\/\/[^\s<]+/g, function (m) {
+      var url = m.replace(/[.,)]+$/, ""), host = url.replace(/^https?:\/\/(www\.)?/, "").split(/[\/?#]/)[0];
+      return '<a class="ext" href="' + url + '" target="_blank" rel="noopener" title="' + url + '">' + host + " ↗</a>" + m.slice(url.length);
     });
+  }
+  var RECENT_KEY = "avtospravochnik-recent";
+  function recentIds() {
+    try { var a = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+  }
+  function rememberRecent(id) {
+    try {
+      var a = recentIds().filter(function (x) { return x !== id; });
+      a.unshift(id); localStorage.setItem(RECENT_KEY, JSON.stringify(a.slice(0, 6)));
+    } catch (e) { /* хранилище недоступно */ }
   }
   function moduleHasData(v, sec) {
     var s = v.sections[sec.id];
@@ -193,105 +229,418 @@
   }
   function route() {
     var h = location.hash.replace(/^#\/?/, "");
-    var parts = h.split("/").map(decodeURIComponent);
+    var parts = h.split("/").map(function (x) { try { return decodeURIComponent(x); } catch (e) { return x; } }); // испорченная ссылка не должна ронять страницу
     var app = $("#app");
-    if (parts[0] === "v" && parts[1]) { setNav("home"); renderVehicle(app, parts[1], parts[2] || "service"); }
+    // data.js не догрузился (обрыв связи): не показываем пустую базу и не даём сохранить её поверх настоящей
+    var noData = !window.AUTO_DATA && !hasLocal;
+    $("#edit-toggle").hidden = noData;
+    document.body.classList.remove("home"); // крупная шапка с вопросом и поиском только на главной
+    if (noData) {
+      app.innerHTML = '<div class="card empty" role="alert"><p><b>База не загрузилась</b><br>Похоже, прервалась связь. Данные на месте, попробуйте ещё раз.</p>' +
+        '<button class="btn btn-primary" data-act="reload">Загрузить снова</button></div>';
+      return;
+    }
+    if (parts[0] === "v" && parts[1]) { setNav("home"); renderVehicle(app, parts[1], parts[2] || "summary", parts[3]); }
+    else if (parts[0] === "make" && parts[1] !== undefined) { setNav("home"); renderMake(app, parts[1]); }
+    else if (parts[0] === "ask") { setNav("ask"); renderAsk(app, parts[1] || "", parts[2]); }
     else if (parts[0] === "dtc") { setNav("dtc"); renderDtc(app, parts[1] || ""); }
     else if (parts[0] === "data") { setNav("data"); renderDataPage(app); }
-    else { setNav("home"); renderHome(app); }
+    else { setNav("home"); document.body.classList.add("home"); renderHome(app); }
     window.scrollTo(0, 0);
   }
 
   /* ---------- Главная ---------- */
   function uniq(arr) { return arr.filter(function (x, i) { return filled(x) && arr.indexOf(x) === i; }).sort(function (a, b) { return a.localeCompare(b, "ru"); }); }
 
+  // withMake: на главной в строке нужна марка («Kia Rio»), на странице марки — только модель
+  function vehicleCardHtml(v, withMake) {
+    // «1.6 / 2.0» и код «1.6, 2.0» — одно и то же, второй раз не пишем
+    var flat = function (x) { return String(x || "").replace(/[\s,\/]+/g, " ").trim(); }, sameCode = flat(v.engine) === flat(v.engineCode);
+    return '<a class="vehicle-card" href="#/v/' + encodeURIComponent(v.id) + '">' +
+      '<span class="vc-model">' + esc(withMake ? vehicleTitle(v) : (v.model || "Без модели")) + "</span>" +
+      '<span class="vc-engine">' + esc(sameCode ? v.engine : [v.engine, v.engineCode].filter(filled).join(" · ")) + "</span>" +
+      '<span class="vc-years">' + esc(v.years || "") + "</span>" +
+      '<span class="vc-fill">' + filledSections(v) + " из " + SECTIONS.length + " разделов</span></a>";
+  }
+
   function renderHome(app) {
-    var makes = uniq(data.vehicles.map(function (v) { return v.make; }));
-    var html = '<h1>Выбор автомобиля</h1><p class="lead">Выберите марку, модель и двигатель — откроются данные по обслуживанию и ремонту.</p>';
-    html += '<div class="card"><div class="picker">' +
-      '<div class="field"><label>Марка</label><select id="p-make"><option value="">— выберите —</option>' +
-      makes.map(function (m) { return "<option>" + esc(m) + "</option>"; }).join("") + "</select></div>" +
-      '<div class="field"><label>Модель</label><select id="p-model" disabled><option value="">—</option></select></div>' +
-      '<div class="field"><label>Двигатель / модификация</label><select id="p-engine" disabled><option value="">—</option></select></div>' +
-      '<button class="btn btn-primary" id="p-go" disabled>Открыть</button>' +
-      "</div></div>";
+    var list = visibleVehicles();
+    var makes = uniq(list.map(function (v) { return v.make; }));
+    var noMake = list.some(function (v) { return !filled(v.make); });
+    var html = '<div class="hero">' +
+      '<p class="stats-line">' + list.length + " " + plural(list.length, "автомобиль", "автомобиля", "автомобилей") +
+      ", " + makes.length + " " + plural(makes.length, "марка", "марки", "марок") +
+      ", " + data.dtc.length + " " + plural(data.dtc.length, "код ошибки", "кода ошибок", "кодов ошибок") + "</p>" +
+      '<p style="margin:14px 0 0"><button class="btn btn-primary edit-only" data-act="add-vehicle">+ Добавить автомобиль</button></p></div>';
 
-    html += '<div class="row" style="margin-top:26px"><h2 style="margin:0">Все автомобили в базе</h2><span class="spacer"></span>' +
-      '<button class="btn btn-primary" data-act="add-vehicle">+ Добавить автомобиль</button></div>';
+    if (!list.length) {
+      html += '<div class="card empty">База пока пустая. Включите «Редактировать» и нажмите «Добавить автомобиль».</div>';
+      app.innerHTML = html;
+      return;
+    }
 
-    if (!data.vehicles.length) {
-      html += '<div class="card empty" style="margin-top:14px">База пока пустая. Нажмите «Добавить автомобиль».</div>';
-    } else {
-      html += '<div class="makes">';
-      makes.concat(data.vehicles.some(function (v) { return !filled(v.make); }) ? [""] : []).forEach(function (mk) {
-        var list = data.vehicles.filter(function (v) { return (v.make || "") === mk; })
-          .sort(function (a, b) { return vehicleTitle(a).localeCompare(vehicleTitle(b), "ru"); });
-        html += '<div class="make-group"><h3>' + esc(mk || "Без марки") + ' <span class="count">' + list.length + "</span></h3><div class=\"vehicle-grid\">";
-        list.forEach(function (v) {
-          var p = fillPercent(v);
-          html += '<a class="vehicle-card" href="#/v/' + encodeURIComponent(v.id) + '">' +
-            '<div class="vc-title">' + esc(v.model || "Без модели") + "</div>" +
-            '<div class="vc-sub">' + (esc(vehicleSub(v)) || "&nbsp;") + "</div>" +
-            '<div class="vc-fill"><span style="width:' + p + '%"></span></div>' +
-            '<div class="vc-fill-label">Заполнено разделов: ' + p + "%</div></a>";
-        });
-        html += "</div></div>";
-      });
-      html += "</div>";
+    var cardHtml = function (v) { return vehicleCardHtml(v, true); };
+    var favs = favIds().map(findVehicle).filter(function (v) { return v && (editing || v.id !== "primer-shablon"); });
+    if (favs.length) {
+      html += '<div class="block"><div class="block-head"><h2>Избранное</h2></div><div class="vehicle-grid">' +
+        favs.map(cardHtml).join("") + "</div></div>";
+    }
+
+    html += '<div class="block"><div class="block-head"><h2>Марки</h2><span class="count">' + (makes.length + (noMake ? 1 : 0)) + "</span></div>" +
+      '<div class="tile-grid">';
+    makes.concat(noMake ? [""] : []).forEach(function (mk) {
+      var n = uniq(list.filter(function (v) { return (v.make || "") === mk; }).map(function (v) { return v.model; })).length;
+      html += '<a class="tile" href="#/make/' + encodeURIComponent(mk) + '" aria-label="' + esc((mk || "Без марки") + ", " + n + " " + plural(n, "модель", "модели", "моделей")) + '">' +
+        '<span class="t-name">' + esc(mk || "Без марки") + '</span>' +
+        '<span class="t-cnt">' + n + "</span></a>";
+    });
+    html += "</div></div>";
+
+    var recent = recentIds().map(findVehicle).filter(function (v) { return v && (editing || v.id !== "primer-shablon"); }).slice(0, 4);
+    if (recent.length) {
+      html += '<div class="block"><div class="block-head"><h2>Недавно открытые</h2></div><div class="vehicle-grid">' +
+        recent.map(cardHtml).join("") + "</div></div>";
     }
     app.innerHTML = html;
+  }
 
-    var sMake = $("#p-make"), sModel = $("#p-model"), sEng = $("#p-engine"), go = $("#p-go");
-    sMake.onchange = function () {
-      var models = uniq(data.vehicles.filter(function (v) { return v.make === sMake.value; }).map(function (v) { return v.model; }));
-      sModel.innerHTML = '<option value="">— выберите —</option>' + models.map(function (m) { return "<option>" + esc(m) + "</option>"; }).join("");
-      sModel.disabled = !sMake.value; sEng.innerHTML = '<option value="">—</option>'; sEng.disabled = true; go.disabled = true;
-    };
-    sModel.onchange = function () {
-      var list = data.vehicles.filter(function (v) { return v.make === sMake.value && v.model === sModel.value; });
-      sEng.innerHTML = '<option value="">— выберите —</option>' + list.map(function (v) {
-        return '<option value="' + esc(v.id) + '">' + esc([v.engine, v.engineCode, v.years].filter(filled).join(" · ") || "Модификация") + "</option>";
-      }).join("");
-      sEng.disabled = !sModel.value; go.disabled = true;
-      if (list.length === 1) { sEng.value = list[0].id; go.disabled = false; }
-    };
-    sEng.onchange = function () { go.disabled = !sEng.value; };
-    go.onclick = function () { if (sEng.value) location.hash = "#/v/" + encodeURIComponent(sEng.value); };
+  /* ---------- Страница марки ---------- */
+  function renderMake(app, make) {
+    var list = visibleVehicles().filter(function (v) { return (v.make || "") === make; })
+      .sort(function (a, b) {
+        return (a.model || "").localeCompare(b.model || "", "ru") || vehicleSub(a).localeCompare(vehicleSub(b), "ru");
+      });
+    var title = make || "Без марки";
+    var html = '<div class="crumbs"><a href="#/">Автомобили</a> › ' + esc(title) + "</div>" +
+      "<h1>" + esc(title) + '</h1><p class="lead">' + list.length + " " + plural(list.length, "автомобиль", "автомобиля", "автомобилей") + "</p>" +
+      '<div class="field filter-box"><input id="mk-q" type="search" autocomplete="off" aria-label="Фильтр по модели, году, мотору" placeholder="Фильтр по модели, году, мотору…"></div>';
+    if (!list.length) html += '<div class="card empty">Автомобилей этой марки пока нет. <a href="#/">К списку</a></div>';
+    else html += '<div class="vehicle-grid" id="mk-grid">' + list.map(function (v) { return vehicleCardHtml(v, false); }).join("") + '</div><div class="empty" id="mk-none" hidden>Ничего не найдено</div>';
+    app.innerHTML = html;
+
+    var inp = $("#mk-q"), cards = $all("#mk-grid .vehicle-card");
+    var hays = cards.map(function (c) { return c.textContent.toLowerCase(); });
+    if (inp) inp.addEventListener("input", function () {
+      var words = inp.value.trim().toLowerCase().split(/\s+/).filter(Boolean), shown = 0;
+      cards.forEach(function (c, i) {
+        var ok = words.every(function (w) { return hays[i].indexOf(w) >= 0; });
+        c.hidden = !ok; if (ok) shown++;
+      });
+      if ($("#mk-none")) $("#mk-none").hidden = shown > 0;
+    });
+  }
+
+  /* ---------- Сводка, поиск внутри авто, избранное, поиск по всей базе ---------- */
+  var STALE_RE = /сверить|форум|drive2|шаблонн/i;
+  var CHIP_STALE = '<span class="chip-warn">сверить</span>';
+  var FAV_KEY = "avtospravochnik-favorites";
+  var MAKE_RU = { kia: "Киа", hyundai: "Хендай Хэндай Хундай Хёндай Хендэ Хёндэ", mitsubishi: "Мицубиси Митсубиси", toyota: "Тойота", subaru: "Субару",
+    nissan: "Ниссан", renault: "Рено", chevrolet: "Шевроле", chery: "Чери", geely: "Джили", haval: "Хавал Хавейл", changan: "Чанган",
+    omoda: "Омода", jac: "Джак", livan: "Ливан", lada: "Лада ВАЗ", "уаз": "UAZ", jetour: "Джетур", gwm: "ГВМ Грейт Волл Great Wall" };
+  // Карточки сводки: path — где лежат строки; ok/also/no — условия по имени строки
+  var SUM_CARDS = [
+    { title: "Моторное масло, л", to: "service", path: "service.fluids", ok: [/моторн\S* масл|систем\S* смазки|масло.*двигател/i], no: /долив/i },
+    { title: "Замена масла", to: "service", path: "service.intervals", ok: [/масл/i], also: /мотор|двигател/i },
+    { title: "Охлаждающая жидкость, л", to: "service", path: "service.fluids", ok: [/охлажд|антифриз/i], no: /инвертор/i },
+    { title: "Коробка передач, л", to: "service", path: "service.fluids", ok: [/МКПП|АКПП|DCT|CVT|вариатор|трансмисс|короб/i], no: /раздат|дифференц/i },
+    { title: "Тормозная жидкость, л", to: "service", path: "service.fluids", ok: [/тормоз/i] },
+    { title: "Привод ГРМ", to: "timing" },
+    { title: "Моменты затяжки, Н·м", to: "torque", path: "torque", ok: [/кол[её]с/i, /пробк.*(поддон|масл)/i, /свеч/i], no: /цилиндр/i },
+    { title: "Шины и клапаны", to: "adjust", path: "adjust", ok: [/давление в шинах/i, /зазор.*клапан/i] }
+  ];
+
+  function norm(s) { return String(s == null ? "" : s).toLowerCase().replace(/ё/g, "е"); }
+  // Пробег с тысячами: только целые числа из 4+ цифр, остальное как есть
+  function fmtKm(v) {
+    var s = String(v == null ? "" : v);
+    return /^\d{4,}$/.test(s) ? s.replace(/\B(?=(\d{3})+$)/g, "\u00a0") : s;
+  }
+  // Русские названия моделей: ключ ищется в поле «Модель»
+  var MODEL_RU = {
+    "sonata": "соната", "tucson": "туксон туссан", "accent": "акцент", "creta": "крета", "staria": "стария",
+    "palisade": "палисад", "jolion": "джолион", "dargo": "дарго", "coolray": "кулрей", "atlas": "атлас", "okavango": "окаванго",
+    "emgrand": "эмгранд", "tugella": "тугелла", "monjaro": "монжаро", "cobalt": "кобальт", "onix": "оникс", "tracker": "трекер",
+    "lacetti": "лачетти", "captiva": "каптива", "equinox": "эквинокс", "malibu": "малибу", "damas": "дамас", "labo": "лабо",
+    "tahoe": "тахо", "suburban": "субурбан", "rio": "рио", "sportage": "спортейдж спортаж", "cerato": "церато серато",
+    "sorento": "соренто", "seltos": "селтос", "niro": "ниро", "carnival": "карнивал", "picanto": "пиканто", "soul": "соул",
+    "optima": "оптима", "stinger": "стингер", "ceed": "сид", "mohave": "мохаве", "outlander": "аутлендер", "pajero": "паджеро",
+    "sport": "спорт", "eclipse": "эклипс", "cross": "кросс", "lancer": "лансер", "alphard": "альфард", "fortuner": "фортунер",
+    "hiace": "хайс", "hilux": "хайлюкс", "land cruiser": "ленд крузер", "forester": "форестер", "crosstrek": "кросстрек",
+    "outback": "аутбек", "terrano": "террано", "arrizo": "арризо", "tiggo": "тигго", "logan": "логан", "sandero": "сандеро",
+    "granta": "гранта", "vesta": "веста", "niva": "нива", "priora": "приора", "largus": "ларгус", "x-ray": "иксрей",
+    "camry": "камри", "corolla": "королла", "highlander": "хайлендер", "prado": "прадо", "prius": "приус", "rav4": "рав4 рав 4", "c-hr": "схр",
+    "dashing": "дашинг", "poer": "поер пауэр", "kingkong": "кинг конг кингконг", "wingle": "вингл", "hunter": "хантер", "alsvin": "алсвин", "eado": "эадо", "uni-": "юни уни"
+  };
+  function ruAliases(v) {
+    var model = String(v.model || "").toLowerCase();
+    return [MAKE_RU[String(v.make || "").toLowerCase()] || ""].concat(Object.keys(MODEL_RU).filter(function (k) { return model.indexOf(k) >= 0; })
+      .map(function (k) { return MODEL_RU[k]; })).join(" ");
+  }
+  function nameOf(r) { var k = Object.keys(r)[0]; return filled(r[k]) ? String(r[k]) : ""; }
+  function rowText(r) { return Object.keys(r).map(function (k) { return r[k]; }).filter(filled).join(" · "); }
+  function rowsByPath(v, path) {
+    return path.split(".").reduce(function (o, k) { return o[k]; }, v.sections) || [];
+  }
+  function sumPick(card, name) {
+    if (card.no && card.no.test(name)) return false;
+    if (card.also && !card.also.test(name)) return false;
+    return card.ok.some(function (re) { return re.test(name); });
+  }
+  function sumBig(r) {
+    if (r.km !== undefined) {
+      return [filled(r.km) ? fmtKm(r.km) + " км" : "", filled(r.months) ? r.months + " мес" : ""].filter(Boolean).join(" / ");
+    }
+    return filled(r.volume) ? r.volume : r.value; // единицы — в заголовке карточки, как в шапке таблиц
+  }
+  function sumRowHtml(name, big, spec, note, cls) {
+    if (big && String(big).length > 14) cls = (cls ? cls + " " : "") + "long";
+    return '<div class="sum-row"><div class="sum-name">' + esc(name) + (STALE_RE.test(note || "") ? " " + CHIP_STALE : "") + "</div>" +
+      (big ? '<div class="sum-val' + (cls ? " " + cls : "") + '">' + esc(big) + "</div>" : "") +
+      (filled(spec) ? '<div class="sum-spec">' + esc(spec) + "</div>" : "") +
+      (filled(note) ? '<div class="sum-note">' + linkify(esc(note)) + "</div>" : "") + "</div>";
+  }
+  function sumCardHtml(v, card, items) {
+    var rest = items.slice(4);
+    return '<div class="sum-card"><div class="sum-head"><a href="#/v/' + encodeURIComponent(v.id) + "/" + card.to + '">' + esc(card.title) + "</a></div>" +
+      items.slice(0, 4).join("") +
+      (rest.length ? '<details class="sum-more"><summary>Ещё ' + rest.length + "</summary>" + rest.join("") + "</details>" : "") + "</div>";
+  }
+  function timingSumItems(t) {
+    var items = [];
+    if (filled(t.type)) items.push(sumRowHtml("Тип привода", t.type));
+    if (filled(t.interval)) items.push(sumRowHtml("Интервал замены", t.interval));
+    if (filled(t.interference)) items.push(sumRowHtml("Встреча клапанов с поршнями", t.interference, "", "", /^да/i.test(t.interference) ? "warn" : ""));
+    if (filled(t.note)) items.push(sumRowHtml("Примечание", "", "", t.note));
+    return items;
+  }
+  // Рисунок узла без номеров и ссылки на все работы: вход в «Ремонт по схеме» прямо из сводки
+  function unitsCardHtml(v) {
+    var u = (v.units || []).filter(function (x) { return SCHEMES[x.scheme]; })[0];
+    if (!u) return "";
+    var s = SCHEMES[u.scheme], keys = Object.keys(s.parts).filter(function (k) { return !s.parts[k].opt; });
+    function draw(under) { return keys.filter(function (k) { return !!s.parts[k].under === under; }).map(function (k) { return s.parts[k].svg; }).join(""); }
+    return '<div class="sum-card sum-unit"><div class="sum-head">Ремонт по схеме</div><a href="' + unitHref(v, u) + '" aria-label="' + esc(u.title) + '"><svg class="scheme" viewBox="' + s.box + '" aria-hidden="true">' +
+      s.svg + draw(true) + (s.over || "") + draw(false) + '</svg></a><ul class="sum-units">' +
+      v.units.map(function (x) { return '<li><a href="' + unitHref(v, x) + '">' + esc(x.title) + "</a></li>"; }).join("") + "</ul></div>";
+  }
+  function summaryHtml(v) {
+    var cards = SUM_CARDS.map(function (card) {
+      var items = card.to === "timing" ? timingSumItems(v.sections.timing) :
+        rowsByPath(v, card.path).filter(rowFilled).filter(function (r) { return sumPick(card, nameOf(r)); })
+          .map(function (r) { return sumRowHtml(nameOf(r), sumBig(r), r.spec, r.note); });
+      return items.length ? sumCardHtml(v, card, items) : "";
+    }).join("");
+    return cards ? '<div class="sum-grid">' + cards + unitsCardHtml(v) + "</div>"
+      : '<div class="plaque"><b>Данных пока нет</b><div class="muted">Можно заполнить в режиме редактирования</div></div>';
+  }
+  // Строки раздела для поиска; у таймингов и заметок строки собираются из полей
+  function sectionRows(v, sec) {
+    var s = v.sections[sec.id], rows = [];
+    if (sec.kind === "group") sec.parts.forEach(function (p) { rows = rows.concat(s[p.key] || []); });
+    else if (sec.kind === "table" || sec.kind === "media") rows = s || [];
+    else if (sec.kind === "timing") {
+      rows = [["Тип привода", s.type], ["Интервал замены", s.interval], ["Встреча клапанов с поршнями", s.interference], ["Примечание", s.note]]
+        .concat(s.steps.map(function (x) { return ["Порядок работ", stepText(x)]; }))
+        .filter(function (p) { return filled(p[1]); })
+        .map(function (p) { return { _: "", label: p[0], text: p[1] }; });
+    } else if (sec.kind === "text" && filled(s)) rows = [{ _: "", label: "Заметки мастера", text: s }];
+    return rows;
+  }
+  function vehicleSearchHtml(v, q) {
+    var words = norm(q).split(/\s+/).filter(Boolean), total = 0;
+    var groups = SECTIONS.map(function (sec) {
+      var hits = sectionRows(v, sec).filter(function (r) {
+        var hay = norm(rowText(r));
+        return rowFilled(r) && words.every(function (w) { return hay.indexOf(w) >= 0; });
+      });
+      if (!hits.length) return "";
+      total += hits.length;
+      return '<div class="vs-group"><div class="vs-head"><a href="#/v/' + encodeURIComponent(v.id) + "/" + sec.id + '">' + esc(sec.title) +
+        '</a> <span class="count">' + hits.length + '</span></div><ul class="vs-list">' +
+        hits.map(function (r) { return "<li>" + esc(rowText(r)) + "</li>"; }).join("") + "</ul></div>";
+    }).join("");
+    var units = (v.units || []).filter(function (u) {
+      var hay = norm([u.title, u.stepsTitle].concat(u.points.map(function (p) { return p.title; }), unitSteps(v, u)).join(" "));
+      return words.every(function (w) { return hay.indexOf(w) >= 0; });
+    });
+    if (units.length) {
+      total += units.length;
+      groups = '<div class="vs-group"><div class="vs-head">Ремонт по схеме</div><ul class="vs-list">' + units.map(function (u) {
+        return '<li><a href="' + unitHref(v, u) + '">' + esc(u.stepsTitle) + "</a></li>";
+      }).join("") + "</ul></div>" + groups;
+    }
+    return "<h2>Поиск: " + esc(q) + "</h2>" +
+      (total ? groups : '<div class="plaque"><b>Ничего не найдено</b><div class="muted">в этом автомобиле</div></div>');
+  }
+  function favIds() {
+    try { var a = JSON.parse(localStorage.getItem(FAV_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+  }
+  function toggleFav(id) {
+    var a = favIds(), on = a.indexOf(id) < 0;
+    a = on ? a.concat([id]) : a.filter(function (x) { return x !== id; });
+    try { localStorage.setItem(FAV_KEY, JSON.stringify(a)); } catch (e) { /* хранилище недоступно */ }
+    return on;
+  }
+  function copyText(s) {
+    if (!navigator.clipboard || !navigator.clipboard.writeText) { toast("Не удалось скопировать"); return; }
+    navigator.clipboard.writeText(s).then(function () { toast("Скопировано"); }, function () { toast("Не удалось скопировать"); });
   }
 
   /* ---------- Страница автомобиля ---------- */
-  function renderVehicle(app, id, modId) {
+  function renderVehicle(app, id, modId, unitId) {
     var v = findVehicle(id);
     if (!v) { app.innerHTML = '<div class="card empty">Автомобиль не найден. <a href="#/">К списку</a></div>'; return; }
-    var sec = SECTIONS.filter(function (s) { return s.id === modId; })[0] || SECTIONS[0];
+    var sec = SECTIONS.filter(function (s) { return s.id === modId; })[0];
+    var unit = modId === "units" && (v.units || []).filter(function (u, i) { return unitId ? u.id === unitId : i === 0; })[0];
+    var isSum = !sec && !unit;
 
-    var chips = VEHICLE_FIELDS.slice(2).filter(function (f) { return filled(v[f[0]]); })
-      .map(function (f) { return '<span class="chip"><b>' + esc(f[1]) + "</b>" + esc(v[f[0]]) + "</span>"; }).join("");
+    rememberRecent(v.id);
+    var specs = VEHICLE_FIELDS.slice(2).map(function (f) {
+      return "<div><dt>" + esc(f[1]) + "</dt><dd title=\"" + esc(v[f[0]]) + '">' + show(v[f[0]]) + "</dd></div>";
+    }).join("");
+    var mk = filled(v.make) ? '<a href="#/make/' + encodeURIComponent(v.make) + '">' + esc(v.make) + "</a>" : "Без марки";
+    var isFav = favIds().indexOf(v.id) >= 0;
 
-    var html = '<div class="crumbs"><a href="#/">Автомобили</a> › ' + esc(v.make || "Без марки") + " › " + esc(v.model || "") + "</div>" +
-      '<div class="vehicle-head"><div><h1>' + esc(vehicleTitle(v)) + "</h1>" +
-      '<div class="specs">' + (chips || '<span class="muted">Характеристики не заполнены</span>') + "</div></div>" +
-      '<span class="spacer"></span>' +
-      '<div class="row"><button class="btn" data-act="print">🖨 Печать</button>' +
-      '<button class="btn edit-only" data-act="edit-vehicle">✎ Данные авто</button></div></div>';
+    var html = '<div class="crumbs"><a href="#/">Автомобили</a> › ' + mk + " › " + esc(v.model || "") + "</div>" +
+      '<div class="vehicle-top"><div class="vehicle-head"><h1 style="flex:1 1 auto;min-width:0">' + esc(vehicleTitle(v)) + "</h1>" +
+      '<div class="row"><button class="btn" data-fav="' + esc(v.id) + '" aria-pressed="' + isFav + '">' + (isFav ? "В избранном" : "В избранное") + "</button>" +
+      '<a class="btn ai-only" href="#/ask/' + encodeURIComponent(v.id) + '">Спросить ИИ</a>' +
+      '<button class="btn" data-act="print">Печать</button>' +
+      '<button class="btn edit-only" data-act="edit-vehicle">Данные авто</button></div>' +
+      '<dl class="specs">' + specs + "</dl></div></div>";
 
-    html += '<div class="layout"><nav class="modules">' + SECTIONS.map(function (s) {
-      return '<a href="#/v/' + encodeURIComponent(v.id) + "/" + s.id + '" class="' + (s.id === sec.id ? "active" : "") + '">' +
-        '<span class="ico">' + s.icon + "</span>" + esc(s.title) + '<span class="dot ' + (moduleHasData(v, s) ? "full" : "") + '"></span></a>';
-    }).join("") + "</nav>";
+    html += '<div class="layout"><div class="field vsearch"><input id="vsearch" type="search" autocomplete="off" aria-label="Найти в этом авто" placeholder="Найти в этом авто…"></div>' +
+      '<nav class="modules">' +
+      '<a href="#/v/' + encodeURIComponent(v.id) + '" class="' + (isSum ? "active" : "") + '"><span class="lbl-t">Сводка</span></a>' +
+      (v.units && v.units.length ? '<a href="' + unitHref(v, v.units[0]) + '" class="' + (unit ? "active" : "") + '"><span class="lbl-t">Ремонт по схеме</span><span class="badge">' + v.units.length + "</span></a>" : "") +
+      SECTIONS.map(function (s) {
+        return '<a href="#/v/' + encodeURIComponent(v.id) + "/" + s.id + '" class="' + (sec && s.id === sec.id ? "active" : "") + (moduleHasData(v, s) ? "" : " todo") + '">' +
+          '<span class="lbl-t">' + esc(s.title) + "</span>" + sectionBadge(v, s) + "</a>";
+      }).join("") + "</nav>";
 
-    html += '<section class="card module" id="module"></section></div>';
+    html += '<section class="module" id="module"></section></div>';
     app.innerHTML = html;
-    renderModule($("#module"), v, sec);
+    var box = $("#module");
+    function drawMain() {
+      box.classList.toggle("plain", isSum);
+      if (unit) { renderUnit(box, v, unit); return; }
+      if (!isSum) { renderModule(box, v, sec); return; }
+      box.innerHTML = "<h2>Сводка</h2>" +(editing ? '<p class="hint">Сводка собирается автоматически, правьте данные в разделах.</p>' : "") + summaryHtml(v);
+    }
+    drawMain();
+    var vs = $("#vsearch");
+    vs.addEventListener("input", function () {
+      var q = vs.value.trim();
+      if (q.length < 2) drawMain(); else { box.classList.remove("plain"); box.innerHTML = vehicleSearchHtml(v, q); }
+    });
     var act = $(".modules a.active");
     if (act && window.innerWidth < 900) act.parentNode.scrollLeft = act.offsetLeft - 20;
   }
 
+  /* ---------- Ремонт по схеме: v.units, рисунки в assets/schemes.js ---------- */
+  var STEPS_KEY = "avtospravochnik-steps"; // отметки шагов; отдельно от базы, чтобы не создавать её локальную копию
+  function unitHref(v, u) { return "#/v/" + encodeURIComponent(v.id) + "/units/" + encodeURIComponent(u.id); }
+  function unitSteps(v, u) { return (u.stepsFrom ? v.sections[u.stepsFrom].steps : u.steps) || []; }
+  function stepText(s) { return String(s).replace(/\s*\[\d+\]/g, ""); } // [3] в шаге — номер точки на схеме
+  function stepMarks() {
+    try { return JSON.parse(localStorage.getItem(STEPS_KEY)) || {}; } catch (e) { return {}; }
+  }
+  function renderUnit(box, v, u) {
+    var sch = (window.SCHEMES || {})[u.scheme], steps = unitSteps(v, u), key = v.id + "/" + u.id;
+    var pts = u.points.map(function (p) {
+      var row = v.sections.torque.filter(function (r) { return p.torque && r.part === p.torque; })[0] || {};
+      return { title: p.title, value: row.value, note: [p.note, row.note].filter(filled).join(". ") };
+    });
+    // Точка узла (p.at) называет деталь схемы; без детали — без номера, в список «Нет на рисунке»
+    var shown = 0, owner = {};
+    pts.forEach(function (p, i) {
+      p.at = sch ? [].concat(u.points[i].at || []).filter(function (k) { return sch.parts[k]; }) : [];
+      p.num = !sch || p.at.length ? ++shown : 0;
+      p.at.forEach(function (k) { owner[k] = i + 1; });
+    });
+    function layer(under) {
+      return Object.keys(sch.parts).filter(function (k) { var a = sch.parts[k]; return !!a.under === under && (owner[k] || !a.opt); }).map(function (k) {
+        return '<g class="s-p" data-part="' + k + '"' + (owner[k] ? ' data-pt="' + owner[k] + '"' : "") + ">" + sch.parts[k].svg + "</g>";
+      }).join("");
+    }
+    function short(p) { return !filled(p.value) ? "" : /Н·м|кгс/.test(p.value) ? p.value : p.value + " Н·м"; } // в старых строках единица уже внутри значения
+    var svg = !sch ? "" : '<svg class="scheme" viewBox="' + sch.box + '" role="group" aria-label="' + esc(sch.title) + '">' + sch.svg + layer(true) + (sch.over || "") + layer(false) +
+      pts.map(function (p, i) {
+        return p.at.map(function (k, j) {
+          var a = sch.parts[k];
+          return '<g class="s-pt"' + (j ? ' aria-hidden="true"' : ' role="button" tabindex="0" aria-label="' + esc(p.num + ". " + p.title + " " + short(p)) + '"') + ' data-pt="' + (i + 1) + '">' +
+            a.to.map(function (t) { return '<path d="M' + a.at.join(" ") + " L" + t.join(" ") + '"/>'; }).join("") +
+            '<circle class="s-hit" cx="' + a.at[0] + '" cy="' + a.at[1] + '" r="27"/><circle class="s-num" cx="' + a.at[0] + '" cy="' + a.at[1] + '" r="17"/>' +
+            '<text x="' + a.at[0] + '" y="' + (a.at[1] + 7) + '">' + p.num + "</text></g>";
+        }).join("");
+      }).join("") + "</svg>";
+    function item(p) {
+      return '<li><button data-pt="' + (pts.indexOf(p) + 1) + '"><b>' + (p.num || "") + "</b><span>" + esc(p.title) + "</span><i>" + esc(short(p)) + "</i></button></li>";
+    }
+    var hidden = pts.filter(function (p) { return !p.num; });
+    box.innerHTML = "<h2>Ремонт по схеме</h2>" +
+      '<div class="row unit-tabs">' + v.units.map(function (x) {
+        return '<a class="btn" href="' + unitHref(v, x) + '"' + (x === u ? ' aria-current="page"' : "") + ">" + esc(x.title) + "</a>";
+      }).join("") + "</div>" +
+      (filled(u.warn) ? '<div class="warn-box">' + esc(u.warn) + "</div>" : "") +
+      '<div class="unit"><div class="unit-pic">' + svg + '<div class="unit-read" aria-live="polite"></div>' +
+      (sch ? '<p class="hint">' + esc(sch.title) + ". Схема упрощённая: масштаб, форма деталей и число колёсных гаек условные.</p>" : "") + "</div>" +
+      '<div><ul class="unit-list">' + pts.filter(function (p) { return p.num; }).map(item).join("") + "</ul>" +
+      (hidden.length ? '<h4 class="unit-off">Нет на рисунке</h4><ul class="unit-list">' + hidden.map(item).join("") + "</ul>" : "") + "</div></div>" +
+      '<div class="row unit-steps-head"><h3>' + esc(u.stepsTitle) + '</h3><span class="muted" id="st-count"></span><span class="spacer"></span><button class="btn btn-sm" id="st-reset">Сбросить отметки</button></div>' +
+      '<ol class="steps checks">' + steps.map(function (s, i) {
+        var nums = (String(s).match(/\[\d+\]/g) || []).map(function (m) { return +m.slice(1, -1); }).filter(function (n) { return pts[n - 1]; });
+        return '<li><label><input type="checkbox" data-st="' + i + '"><span>' + esc(stepText(s)) + "</span></label>" +
+          (nums.length ? '<div class="step-pts">' + nums.map(function (n) {
+            var p = pts[n - 1];
+            return '<button data-pt="' + n + '" data-jump="1">' + (p.num ? "<b>" + p.num + "</b> " : "") + esc(p.title) + (short(p) ? ": <strong>" + esc(short(p)) + "</strong>" : "") + "</button>";
+          }).join("") + "</div>" : "") + "</li>";
+      }).join("") + "</ol>" +
+      (filled(u.note || (u.stepsFrom && v.sections[u.stepsFrom].note)) ? '<div class="note-box">' + esc(u.note || v.sections[u.stepsFrom].note) + "</div>" : "");
+
+    function select(n) {
+      var p = pts[n - 1];
+      $all(".unit [data-pt]", box).forEach(function (el) {
+        var on = +el.getAttribute("data-pt") === n;
+        el.classList.toggle("on", on); if (!el.hasAttribute("data-part")) el.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+      $(".unit-read", box).innerHTML = '<div class="sum-name">' + (p.num ? p.num + ". " : "") + esc(p.title) + (STALE_RE.test(p.note) ? " " + CHIP_STALE : "") + "</div>" +
+        (filled(p.value) ? '<div class="sum-val' + (p.value.length > 14 ? " long" : "") + '">' + esc(short(p)) + "</div>" : "") +
+        '<div class="sum-note">' + esc(p.note) + "</div>" +
+        (!p.num ? '<div class="sum-note">На схеме не показано.</div>' : "");
+    }
+    $all("[data-pt]", box).forEach(function (el) {
+      function go() {
+        select(+el.getAttribute("data-pt"));
+        if (el.hasAttribute("data-jump")) $(".unit-pic", box).scrollIntoView({ block: "start" });
+      }
+      el.addEventListener("click", go);
+      if (el.tagName === "g") el.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+    });
+    if (pts.length) select(1);
+    var tab = $(".unit-tabs [aria-current]", box);
+    tab.parentNode.scrollLeft = tab.offsetLeft - tab.parentNode.offsetLeft - 40;
+
+    var done = stepMarks()[key] || [], checks = $all("[data-st]", box);
+    function count() { $("#st-count").textContent = "Готово " + checks.filter(function (c) { return c.checked; }).length + " из " + checks.length; }
+    function store() {
+      var all = stepMarks();
+      all[key] = checks.filter(function (c) { return c.checked; }).map(function (c) { return +c.getAttribute("data-st"); });
+      try { localStorage.setItem(STEPS_KEY, JSON.stringify(all)); } catch (e) { /* хранилище недоступно */ }
+      count();
+    }
+    checks.forEach(function (c, i) { c.checked = done.indexOf(i) >= 0; c.addEventListener("change", store); });
+    $("#st-reset").addEventListener("click", function () { checks.forEach(function (c) { c.checked = false; }); store(); });
+    count();
+  }
+
   function renderModule(box, v, sec) {
     var s = v.sections[sec.id];
-    var head = "<h2>" + sec.icon + " " + esc(sec.title) + "</h2>";
-    if (!editing) head += '<p class="hint" style="margin-top:-6px">Чтобы заполнить раздел, нажмите «✎ Редактировать» вверху.</p>';
-    var html = head;
+    var html = "<h2>" + esc(sec.title) + "</h2>";
+    if (!editing && !moduleHasData(v, sec)) {
+      box.innerHTML = html + '<div class="plaque"><b>Данных пока нет</b><div class="muted">Можно заполнить в режиме редактирования</div></div>';
+      return;
+    }
 
     if (sec.kind === "group") {
       sec.parts.forEach(function (p, i) {
@@ -328,10 +677,14 @@
     var h = '<div class="table-wrap"><table class="data" data-tid="' + tid + '"><thead><tr>' +
       cols.map(function (c) { return "<th>" + esc(c[1]) + "</th>"; }).join("") + (editing ? "<th></th>" : "") + "</tr></thead><tbody>";
     rows.forEach(function (r, ri) {
-      h += "<tr>" + cols.map(function (c) {
+      h += "<tr>" + cols.map(function (c, ci) {
         var cls = c[2] ? "num" : "";
         if (editing) return '<td class="' + cls + '" contenteditable="true" data-r="' + ri + '" data-k="' + c[0] + '">' + esc(r[c[0]]) + "</td>";
-        return '<td class="' + cls + '">' + show(r[c[0]]) + "</td>";
+        if (c[0] === "note") cls += " cell-note";
+        var extra = "";
+        if (ci === 0 && STALE_RE.test(r.note || "")) extra += " " + CHIP_STALE;
+        if (c[0] === "oem" && filled(r.oem)) extra += ' <button class="copy-btn" data-copy="' + esc(r.oem) + '" aria-label="Скопировать номер" title="Скопировать номер">⧉</button>';
+        return '<td class="' + cls.trim() + '" data-label="' + esc(c[1]) + '">' + linkify(show(c[0] === "km" ? fmtKm(r.km) : r[c[0]])) + extra + "</td>";
       }).join("") + (editing ? '<td class="tools"><button class="btn-icon" title="Удалить строку" data-del="' + ri + '">✕</button></td>' : "") + "</tr>";
     });
     h += "</tbody></table></div>";
@@ -379,10 +732,11 @@
         '<textarea id="tm-steps" style="min-height:200px">' + esc(t.steps.join("\n")) + "</textarea></div>" +
         '<div class="field" style="margin-top:12px"><label>Примечание / предупреждения</label><textarea id="tm-note">' + esc(t.note) + "</textarea></div>";
     } else {
-      h += '<div class="kv">' + kv("Тип привода", t.type) + kv("Интервал замены", t.interval) + kv("Встреча клапанов с поршнями", t.interference) + "</div>";
+      h += '<div class="kv">' + kv("Тип привода", t.type) + kv("Интервал замены", t.interval) +
+        kv("Встреча клапанов с поршнями", t.interference, /^да/i.test(t.interference || "") ? "warn" : "") + "</div>";
       if (/^да/i.test(t.interference || "")) h += '<div class="warn-box">⚠ Двигатель с встречей клапанов и поршней: при обрыве или перескоке ремня (цепи) клапаны гнёт.</div>';
       h += "<h3>Порядок работ</h3>" + (t.steps.length
-        ? '<ol class="steps">' + t.steps.map(function (s) { return "<li>" + esc(s) + "</li>"; }).join("") + "</ol>"
+        ? '<ol class="steps">' + t.steps.map(function (s) { return "<li>" + esc(stepText(s)) + "</li>"; }).join("") + "</ol>"
         : '<p class="muted">Порядок работ пока не заполнен.</p>');
       if (filled(t.note)) h += '<div class="note-box">' + esc(t.note) + "</div>";
     }
@@ -399,7 +753,7 @@
       t.steps = e.target.value.split("\n").map(function (s) { return s.trim(); }).filter(Boolean); save();
     });
   }
-  function kv(k, val) { return '<div class="item"><div class="k">' + esc(k) + '</div><div class="v">' + show(val) + "</div></div>"; }
+  function kv(k, val, extra) { return '<div class="item ' + (extra || "") + '"><div class="k">' + esc(k) + '</div><div class="v' + (String(val || "").length > 24 ? " long" : "") + '">' + show(val) + "</div></div>"; }
   function fieldInput(id, label, val, ph) {
     return '<div class="field"><label for="' + id + '">' + esc(label) + '</label><input id="' + id + '" value="' + esc(val) + '" placeholder="' + esc(ph || "") + '"></div>';
   }
@@ -413,8 +767,17 @@
     }
     if (!items.length) return '<p class="muted">Схем и фото пока нет.</p>';
     return '<div class="gallery">' + items.map(function (m) {
-      var img = filled(m.src) ? '<img loading="lazy" src="' + esc(m.src) + '" alt="' + esc(m.title) + '" data-zoom>' : '<div class="noimg">Файл не указан</div>';
-      return '<div class="figure">' + img + '<div class="cap"><b>' + esc(m.title || "Без названия") + "</b>" + esc(m.note || "") + "</div></div>";
+      var src = String(m.src || "").trim(), title = esc(m.title || "Без названия"), note = esc(m.note || "");
+      if (filled(src) && !/\.(png|jpe?g|gif|webp|svg)(\?|#|$)/i.test(src) && !/^images\//.test(src)) {
+        // Веб-страница: карточка-ссылка. Не-http значения (например javascript:) ссылкой не делаем.
+        var isLink = /^https?:\/\//i.test(src), host = src.replace(/^https?:\/\/(www\.)?/i, "").split(/[\/?#]/)[0];
+        return isLink
+          ? '<a class="link-card" href="' + esc(src) + '" target="_blank" rel="noopener" title="' + esc(src) + '"><span class="lc-title">' + title + "</span>" +
+            (note ? '<span class="lc-note">' + note + "</span>" : "") + '<span class="lc-go">' + esc(host) + " · Открыть ↗</span></a>"
+          : '<div class="link-card"><span class="lc-title">' + title + "</span>" + (note ? '<span class="lc-note">' + note + "</span>" : "") + '<span class="lc-go">Ссылка не распознана</span></div>';
+      }
+      var img = filled(src) ? '<img loading="lazy" src="' + esc(src) + '" alt="' + title + '" data-zoom>' : '<div class="noimg">Файл не указан</div>';
+      return '<div class="figure">' + img + '<div class="cap"><b>' + title + "</b>" + note + "</div></div>";
     }).join("") + "</div>";
   }
   function bindImages(box) {
@@ -544,7 +907,7 @@
       '<p class="hint">' + (hasLocal ? "Сейчас открыта версия из этого браузера (с вашими правками)." : "Сейчас открыта версия с сайта, локальных правок нет.") + "</p></div>" +
 
       '<div class="card" style="margin-top:18px"><h2>Как обновить сайт после заполнения</h2><ol class="steps">' +
-      "<li>Включите «✎ Редактировать» и заполните данные прямо на сайте. Они сохраняются в этом браузере.</li>" +
+      "<li>Включите «Редактировать» и заполните данные прямо на сайте. Они сохраняются в этом браузере.</li>" +
       "<li>Здесь нажмите «Скачать data.js».</li>" +
       "<li>На GitHub откройте репозиторий → папку <code>data</code> → «Add file» → «Upload files» и загрузите скачанный <code>data.js</code> (он заменит старый). Нажмите «Commit changes».</li>" +
       "<li>Через 1–2 минуты обновления появятся на сайте. После этого можно нажать «Отменить локальные изменения» — сайт покажет ту же версию уже с GitHub.</li>" +
@@ -567,31 +930,156 @@
     };
   }
 
+  /* ---------- ИИ-помощник: только на сервере с ключом (server/ask.js) ---------- */
+  // Чаты хранит сервер. Чат: { id (null, пока нет ответа), car, talk: [{ q, text, rows, own, off, error }] }
+  var ai = { on: false, signed: false }, aiChats = null, aiCur = null, aiBusy = null; // список, открытый чат, чат, который ждёт ответа
+  var ASK_EX = ["Сколько масла заливать и какого?", "Какой момент затяжки у колёсных болтов?", "Когда менять ремень или цепь ГРМ?", "Какие частые неисправности?"];
+  var ASK_ANY = ["Стучит спереди на мелких кочках, что проверить?", "Чем отличаются масла 5W-30 и 5W-40?", "Не заводится на холодную, с чего начать?", "Как прокачать тормоза?"];
+  function askApi(path, body, method) {
+    return fetch("api/ask" + (path ? "/" + path : ""), method ? { method: method } : body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(function (r) {
+      return r.json().then(function (d) { if (!r.ok) { if (r.status === 401) ai.signed = false; throw new Error(d.error); } return d; });
+    });
+  }
+  function checkAi() {
+    if (!/^http/.test(location.protocol) || /\.github\.io$/.test(location.hostname)) return; // сервера нет
+    askApi().then(function (d) {
+      ai = d; document.body.classList.toggle("has-ai", d.on);
+      if (/^#\/ask/.test(location.hash)) route();
+    }, function () {});
+  }
+  function answerHtml(m) {
+    if (m.error || m.off) return '<p class="ai-err" role="alert">' + esc(m.error || m.text) + "</p>";
+    if (!m.rows) return '<p class="ai-wait" role="status">Готовлю ответ… Обычно это до 20 секунд, иногда дольше.</p>';
+    return '<p class="ai-text">' + esc(m.text || "Вот что есть в справочнике:") + "</p>" + (m.own ? '<p class="ai-own">' + (m.rows.length ? "Часть ответа — общие знания ИИ. Точные данные из справочника ниже." : "Это общие знания ИИ, не данные справочника. Он может ошибаться, важное проверьте.") + "</p>" : "") + (m.rows.length ? '<ul class="ai-rows">' + m.rows.map(function (r) {
+      return '<li><span class="ai-name">' + esc(r.name) + "</span>" + (r.value ? "<b>" + esc(r.value) + "</b>" : "") + (r.note ? '<span class="ai-note">' + esc(r.note) + "</span>" : "") +
+        '<a href="' + esc(r.href) + '">' + esc(r.kind) + "</a></li>";
+    }).join("") + "</ul>" : "") + '<p class="hint">' + (m.rows.length ? "Текст написал ИИ, точные данные — в строках справочника. " : "") + 'Перед работой сверьте с руководством. Создано ИИ с помощью Cloud.ru Evolution Foundation Models.</p>';
+  }
+  function aiError(e) { return e instanceof TypeError || e instanceof SyntaxError ? "Нет связи с сервером." : e.message; }
+  function aiHref(c) { return "#/ask/c/" + c.id; }
+  function loadChats() { return askApi("all").then(function (d) { aiChats = d; drawChats(); }, function () {}); }
+  function drawChats() {
+    var box = $("#ai-list"); if (!box) return;
+    $("#ai-count").textContent = aiChats ? "Мои чаты: " + aiChats.length : "Мои чаты";
+    box.innerHTML = (aiChats || []).map(function (c) {
+      var v = findVehicle(c.car), on = aiCur && aiCur.id === c.id;
+      return '<div class="ai-item' + (on ? " on" : "") + '"><a href="' + aiHref(c) + '"' + (on ? ' aria-current="true"' : "") + "><b>" + esc(c.title) + "</b><span>" +
+        esc([v ? vehicleTitle(v) : "", new Date(c.at).toLocaleDateString("ru", { day: "numeric", month: "short" })].filter(filled).join(", ")) + "</span></a>" +
+        '<button type="button" class="btn-icon" data-del="' + esc(c.id) + '" aria-label="' + esc("Удалить чат: " + c.title) + '" title="Удалить чат">✕</button></div>';
+    }).join("") || (aiChats ? '<p class="muted">Здесь появятся ваши чаты.</p>' : "");
+    $all("[data-del]", box).forEach(function (b) {
+      b.onclick = function () {
+        if (!confirm("Удалить этот чат? Вернуть его нельзя.")) return;
+        askApi(b.getAttribute("data-del"), null, "DELETE").catch(function (e) { if (e.message !== "Этот чат удалён.") throw e; }).then(function () {
+          if (aiCur && String(aiCur.id) === b.getAttribute("data-del")) { aiCur = null; location.hash = "#/ask"; }
+          return loadChats();
+        }).catch(function (e) { toast(aiError(e)); });
+      };
+    });
+  }
+  function redrawAsk(text) { // перерисовать открытый чат, не потеряв набранное
+    var box = $("#ai-q"); if (!box) return;
+    var typed = box.value, focus = document.activeElement === box;
+    route();
+    if (box = $("#ai-q")) { box.value = typed || text || ""; if (focus) box.focus({ preventScroll: true }); }
+    else if (typed || text) $(".ai .card").insertAdjacentHTML("beforeend", '<p>Вход закончился. Ваш вопрос, скопируйте его:</p><p class="ai-text">' + esc([text, typed].filter(filled).join("\n")) + "</p>");
+  }
+  function sendAsk(c, q) {
+    q = q.trim(); if (!q || aiBusy) return;
+    var m = { q: q }, isNew = !c.id;
+    c.talk.push(m); aiBusy = c; $("#ai-q").value = ""; redrawAsk();
+    askApi("", { chat: c.id, id: c.car, q: q }).then(function (d) {
+      m.text = d.text; m.rows = d.rows; m.own = d.own; m.off = d.off; c.id = d.chat;
+      loadChats();
+    }, function (e) {
+      // связь пропала, но сервер мог дописать ответ в чат: повтор создал бы второй такой же
+      m.error = aiError(e) + (e instanceof TypeError ? " Ответ мог сохраниться: загляните в «Мои чаты», прежде чем спрашивать ещё раз." : " Отправьте вопрос ещё раз.");
+      loadChats();
+    }).then(function () {
+      aiBusy = null;
+      if (isNew && c.id && aiCur === c && /^#\/ask(\/(?!pick|c\/)|\/?$)/.test(location.hash)) history.replaceState(null, "", aiHref(c)); // обновление страницы откроет этот же чат
+      redrawAsk(m.error && aiCur === c ? q : "");
+    });
+  }
+  function renderAsk(app, id, chatId) {
+    if (!ai.on || !ai.signed) {
+      app.innerHTML = '<div class="ai"><h1>ИИ-помощник</h1><div class="card">' + (ai.on ? '<p>Помощник отвечает сотрудникам подключённых автосервисов.</p><a class="btn btn-primary" href="cabinet.html">Войти в кабинет</a>'
+        : "<p>Здесь помощник не подключён. Справочник работает как обычно.</p>") + "</div></div>";
+      return;
+    }
+    if (id === "pick") return renderPick(app);
+    var saved = id === "c";
+    aiCur = [aiCur, aiBusy].filter(function (c) { return c && (saved ? String(c.id) === chatId : !c.id && c.car === id); })[0] || (saved ? null : { id: null, car: findVehicle(id) ? id : "", talk: [] });
+    var c = aiCur, v = c && c.car && findVehicle(c.car), wide = window.innerWidth > 900;
+    app.innerHTML = '<div class="ai-wrap"><details class="ai-side"' + (wide ? " open" : "") + '><summary id="ai-count">Мои чаты</summary><div id="ai-list"></div></details>' +
+      '<div class="ai"><div class="ai-head"><h1>ИИ-помощник</h1><a class="btn" href="#/ask" id="ai-new">Новый чат</a></div>' +
+      (c ? '<p class="lead">' + (v ? esc(vehicleTitle(v)) + '<span class="ai-sub">' + esc(vehicleSub(v)) + '</span><a href="#/ask/pick">Другая машина</a> <a href="#/v/' + encodeURIComponent(v.id) + '">Карточка</a>'
+        : c.talk.length ? 'Разговор без машины. <a href="#/ask/pick">Начать чат по машине</a>' : 'Спросите о ремонте, обслуживании или выборе авто. <a href="#/ask/pick">Выбрать машину</a>, чтобы ответить по её данным.') + "</p>" +
+      '<div class="ai-log" id="ai-log"></div><form class="ai-form" id="ai-form"><label for="ai-q">' + (v ? "Вопрос по этой машине" : "Вопрос про автомобиль") + '</label><div>' +
+      '<textarea id="ai-q" rows="2" maxlength="500" placeholder="Например: ' + (v ? "какой момент у болтов стойки?" : "гудит на скорости, что это?") + '"></textarea><button class="btn btn-primary"' + (aiBusy ? " disabled" : "") + ">Спросить</button></div>" +
+      '<p class="hint">Помощник учитывает последние вопросы этого чата. Они уходят в Cloud.ru (Россия): не пишите имена, телефоны, госномера и VIN.</p></form>' : '<p class="ai-wait" id="ai-load" role="status">Открываю чат…</p>') + "</div></div>";
+    drawChats(); if (!aiChats) loadChats();
+    $(".ai-side").ontoggle = function () { if (this.open) loadChats(); };
+    if (!c) {
+      askApi(encodeURIComponent(chatId || "0")).then(function (d) {
+        if (location.hash !== aiHref(d)) return;
+        aiCur = d; route();
+      }, function (e) { var p = $("#ai-load"); if (p) { p.className = "ai-err"; p.textContent = aiError(e); } });
+      return;
+    }
+    $("#ai-log").innerHTML = c.talk.length ? c.talk.map(function (m) { return '<p class="ai-q">' + esc(m.q) + '</p><div class="ai-a">' + answerHtml(m) + "</div>"; }).join("")
+      : '<div class="ai-ex">' + (v ? ASK_EX : ASK_ANY).map(function (x) { return '<button type="button" class="btn">' + esc(x) + "</button>"; }).join("") + "</div>";
+    $all(".ai-ex button").forEach(function (b) { b.onclick = function () { sendAsk(c, b.textContent); }; });
+    var box = $("#ai-q");
+    $("#ai-form").onsubmit = function (e) { e.preventDefault(); sendAsk(c, box.value); };
+    box.onkeydown = function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendAsk(c, box.value); } };
+    $("#ai-new").onclick = function () { if (!c.id && c !== aiBusy) { aiCur = null; if (location.hash === "#/ask") route(); } }; // остался вопрос с ошибкой: начать с чистого
+    var last = $all(".ai-q").pop();
+    if (last) setTimeout(function () { last.scrollIntoView({ block: "start" }); }, 0); // после прокрутки вверх в route()
+  }
+  function renderPick(app) {
+    app.innerHTML = '<div class="ai"><h1>ИИ-помощник</h1><p class="lead">Выберите машину: возьму её данные из справочника. <a href="#/ask">Спросить без машины</a></p><div class="field"><label for="ai-car">Марка и модель</label>' +
+      '<input id="ai-car" type="search" autocomplete="off" placeholder="Например: кобальт"></div><div class="vehicle-grid ai-cars" id="ai-cars"></div></div>';
+    var inp = $("#ai-car"), cars = function () {
+      var q = norm(inp.value.trim()).split(/\s+/), found = inp.value.trim() ? visibleVehicles().filter(function (c) {
+        var hay = norm([c.make, c.model, c.years, c.engine, c.engineCode, ruAliases(c)].join(" "));
+        return q.every(function (w) { return hay.indexOf(w) >= 0; });
+      }).slice(0, 12) : recentIds().map(findVehicle).filter(Boolean).slice(0, 4);
+      $("#ai-cars").hidden = !found.length && !inp.value.trim();
+      $("#ai-cars").innerHTML = found.map(function (c) { return vehicleCardHtml(c, true).replace('href="#/v/', 'href="#/ask/'); }).join("") || '<p class="ai-none">Такой машины в справочнике нет.</p>';
+    };
+    inp.addEventListener("input", cars); cars(); inp.focus();
+  }
+
   /* ---------- Поиск ---------- */
   function searchAll(q) {
-    q = q.trim().toLowerCase(); if (q.length < 2) return [];
+    q = norm(q.trim()); if (q.length < 2) return [];
     var out = [];
-    data.vehicles.forEach(function (v) {
-      var hay = [v.make, v.model, v.years, v.engine, v.engineCode, v.fuel, v.transmission].join(" ").toLowerCase();
+    visibleVehicles().forEach(function (v) {
+      var hay = norm([v.make, v.model, v.years, v.engine, v.engineCode, v.fuel, v.transmission, ruAliases(v)].join(" "));
       if (q.split(/\s+/).every(function (w) { return hay.indexOf(w) >= 0; }))
         out.push({ kind: "Автомобиль", title: vehicleTitle(v), sub: vehicleSub(v), href: "#/v/" + encodeURIComponent(v.id) });
     });
     data.dtc.forEach(function (d) {
-      if ((d.code + " " + d.title).toLowerCase().indexOf(q) >= 0)
+      if (norm(d.code + " " + d.title).indexOf(q) >= 0)
         out.push({ kind: "Код ошибки", title: d.code + " — " + d.title, sub: "", href: "#/dtc/" + encodeURIComponent(d.code) });
     });
-    data.vehicles.forEach(function (v) {
+    visibleVehicles().forEach(function (v) {
+      (v.units || []).forEach(function (u) {
+        if (norm(vehicleTitle(v) + " " + ruAliases(v) + " " + u.title + " " + u.stepsTitle).indexOf(q) >= 0)
+          out.push({ kind: "Ремонт по схеме", title: vehicleTitle(v), sub: u.stepsTitle, href: unitHref(v, u) });
+      });
       SECTIONS.forEach(function (sec) {
         var s = v.sections[sec.id], rows = [];
         if (sec.kind === "group") sec.parts.forEach(function (p) { rows = rows.concat(s[p.key] || []); });
         else if (sec.kind === "table" || sec.kind === "media") rows = s || [];
-        else if (sec.kind === "timing") rows = s.steps.map(function (x) { return { t: x }; });
+        else if (sec.kind === "timing") rows = s.steps.map(function (x) { return { t: stepText(x) }; });
         else if (sec.kind === "text") rows = filled(s) ? [{ t: s }] : [];
         rows.forEach(function (r) {
           var vals = Object.keys(r).map(function (k) { return r[k]; });
           var text = vals.join(" · ");
           if (!vals.slice(1).some(filled) && sec.kind !== "timing" && sec.kind !== "text") return; // пустые строки шаблона не ищем
-          if (text.toLowerCase().indexOf(q) >= 0)
+          if (norm(text).indexOf(q) >= 0)
             out.push({ kind: sec.title, title: vehicleTitle(v) + " " + (v.engine || ""), sub: text.length > 110 ? text.slice(0, 110) + "…" : text, href: "#/v/" + encodeURIComponent(v.id) + "/" + sec.id });
         });
       });
@@ -617,6 +1105,10 @@
       if (e.key === "Escape") { box.hidden = true; inp.blur(); }
     });
     box.addEventListener("click", function () { inp.value = ""; box.hidden = true; });
+    // Примеры под поиском на главной: подставляют запрос (кнопки внутри .search, поэтому клик «вне» их не закрывает)
+    $all(".examples button").forEach(function (b) {
+      b.addEventListener("click", function () { inp.value = b.getAttribute("data-ex"); inp.dispatchEvent(new Event("input")); inp.focus(); });
+    });
     document.addEventListener("click", function (e) { if (!e.target.closest(".search")) box.hidden = true; });
   }
 
@@ -626,15 +1118,24 @@
     document.body.classList.toggle("editing", on);
     var b = $("#edit-toggle");
     b.classList.toggle("on", on);
-    b.innerHTML = on ? '✓ <span class="lbl">Готово</span>' : '✎ <span class="lbl">Редактировать</span>';
+    b.innerHTML = on ? '<span class="lbl">Готово</span>' : '<span class="lbl">Редактировать</span>';
     try { sessionStorage.setItem("avtospravochnik-editing", on ? "1" : ""); } catch (e) {}
   }
 
   /* ---------- Глобальные действия ---------- */
   document.addEventListener("click", function (e) {
+    var cp = e.target.closest("[data-copy]");
+    if (cp) { copyText(cp.getAttribute("data-copy")); return; }
+    var fv = e.target.closest("[data-fav]");
+    if (fv) {
+      var on = toggleFav(fv.getAttribute("data-fav"));
+      fv.textContent = on ? "В избранном" : "В избранное"; fv.setAttribute("aria-pressed", on ? "true" : "false");
+      return;
+    }
     var t = e.target.closest("[data-act]"); if (!t) return;
     var act = t.getAttribute("data-act");
     if (act === "download") downloadData();
+    if (act === "reload") location.reload();
     if (act === "print") window.print();
     if (act === "add-vehicle") vehicleModal(null);
     if (act === "edit-vehicle") {
@@ -644,10 +1145,19 @@
 
   /* ---------- Запуск ---------- */
   loadData();
-  try { if (sessionStorage.getItem("avtospravochnik-editing")) setEditing(true); else setEditing(false); } catch (e) { setEditing(false); }
+  try { if (sessionStorage.getItem("avtospravochnik-editing") && (window.AUTO_DATA || hasLocal)) setEditing(true); else setEditing(false); } catch (e) { setEditing(false); }
   $("#edit-toggle").addEventListener("click", function () { setEditing(!editing); route(); });
   bindSearch();
+  // Клавиша «/» ставит фокус в поиск, если пользователь не печатает в поле
+  document.addEventListener("keydown", function (e) {
+    var t = e.target, tag = t && t.tagName;
+    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (t && t.isContentEditable)) return;
+    var inp = $("#search"); if (!inp) return;
+    e.preventDefault(); inp.focus();
+  });
   renderBanner();
   window.addEventListener("hashchange", route);
   route();
+  checkAi();
 })();

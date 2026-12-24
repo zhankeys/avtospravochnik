@@ -1,0 +1,14 @@
+{
+  "name": "sto-cabinet-server",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test test.js"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Кабинет автосервиса — АвтоСправочник</title>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <script src="assets/fonts.js" defer></script>
+  <link rel="stylesheet" href="assets/style.css">
+  <link rel="stylesheet" href="assets/cabinet.css">
+</head>
+<body class="shell cab">
+  <header class="side">
+    <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"></span><span class="brand-text">АвтоСправочник</span></a>
+    <nav class="topnav" aria-label="Справочник">
+      <p class="side-t">Справочник</p>
+      <a href="catalog.html#/" data-nav="home" data-ic="car">Автомобили</a>
+      <a href="catalog.html#/dtc" data-nav="dtc" data-ic="dtc">Коды ошибок</a>
+      <a href="catalog.html#/ask" data-nav="ask" data-ic="ai" class="ai-only">ИИ-помощник</a>
+      <a href="cabinet.html" data-ic="cab" class="side-cab active">Кабинет</a>
+    </nav>
+    <nav class="tabs" id="cab-tabs" aria-label="Мой автосервис"></nav>
+    <div class="who" id="who"></div>
+  </header>
+  <main id="app" class="app"></main>
+  <footer class="footer">Кабинет · данные хранятся только в этом браузере · делайте резервную копию (вкладка «Настройки»)</footer>
+  <script src="assets/menu.js"></script>
+  <script src="assets/cabinet.js"></script>
+</body>
+</html>

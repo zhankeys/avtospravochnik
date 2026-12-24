@@ -1,0 +1,52 @@
+# Всё на одном сервере в Казахстане: Postgres, кабинет, HTTPS и ежедневная копия базы.
+name: sto-cabinet
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sto
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?заполните server/.env}
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "sto"], interval: 5s, retries: 20 }
+  app:
+    build: { context: .., dockerfile: server/Dockerfile }
+    restart: unless-stopped
+    environment: { DATABASE_URL: "postgres://sto:${DB_PASSWORD}@db/sto", CLOUDRU_API_KEY: "${CLOUDRU_API_KEY:-}" } # без ключа ИИ-помощник выключен
+    volumes: ["photos:/photos"] # фото барахолки и чата
+    read_only: true # взломанная программа не сможет подменить свой код; пишет она только в /photos
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on: { db: { condition: service_healthy } }
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${DOMAIN:?заполните server/.env} --to app:8790
+    ports: ["${HTTP_PORT:-80}:80", "${HTTPS_PORT:-443}:443"]
+    volumes: ["caddy:/data"]
+    depends_on: [app]
+  backup: # копия при запуске и каждые сутки; имя .dump получает только удавшаяся
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment: { PGPASSWORD: "${DB_PASSWORD}" }
+    volumes: ["./backups:/backups", "photos:/photos:ro"]
+    depends_on: { db: { condition: service_healthy } }
+    entrypoint: ["sh", "/backup.sh"]
+    configs: [{ source: backup, target: /backup.sh }]
+configs:
+  backup:
+    # shortcut: старые копии не чистятся; следить за местом на диске и убирать их вручную
+    content: |
+      umask 077
+      while true; do
+        name=/backups/sto-$$(date +%Y-%m-%d-%H%M%S)
+        pg_dump -h db -U sto -Fc -f $$name.part sto && mv $$name.part $$name.dump || echo "КОПИЯ НЕ СДЕЛАНА"
+        # по одному файлу: cp -Rn в этом образе молча пропускает папку, которая уже есть. Удалённые из барахолки в копии остаются
+        mkdir -p /backups/photos
+        find /photos -type f ! -exec cp -n {} /backups/photos/ \; -print | grep . && echo "ЭТИ ФОТО НЕ СКОПИРОВАНЫ"
+        sleep 86400
+      done
+volumes:
+  db:
+  photos:
+  caddy:
